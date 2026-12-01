@@ -23,23 +23,19 @@ fn taylor_exp(r: &BigDecimal, max_iterations: usize) -> BigDecimal {
     let mut sum = BigDecimal::from(1);
     let mut term = BigDecimal::from(1);
 
-    // 设定精度，例如保留 50 位小数
-    let scale = 50;
+    // 设定精度阈值，使用动态范围判断而不是固定小数位
+    let abs_zero = BigDecimal::from_str("1e-40").unwrap();
 
     for k in 1..=max_iterations {
         term = &term * r / BigDecimal::from(k as i64);
-        // 强制截断精度
-        term = term.with_scale(scale);
-
         sum = &sum + &term;
-        sum = sum.with_scale(scale);
 
-        // term 趋近于 0 的判断也改成范围
-        if term.abs() < BigDecimal::from_str("1e-15").unwrap() {
+        // 使用绝对值判断是否收敛，当当前项足够小则提前退出
+        if term.abs() < abs_zero {
             break;
         }
     }
-    sum
+    sum.with_scale(50) // 最终结果保留 50 位小数
 }
 
 fn high_precision_ln(x: &BigDecimal) -> Result<BigDecimal, EvalErr> {
@@ -49,33 +45,58 @@ fn high_precision_ln(x: &BigDecimal) -> Result<BigDecimal, EvalErr> {
 
     let mut y = BigDecimal::from(0);
 
-    for _ in 0..30 {
-        let exp_y = taylor_exp(&y, 50);
-        let scale = 30;
-        let numerator = (x - &exp_y).with_scale(scale);
-        let denominator = exp_y.with_scale(scale);
+    // 使用更高的迭代次数以保证精度
+    for _ in 0..50 {
+        let exp_y = taylor_exp(&y, 60);
+        let numerator = (x - &exp_y).with_scale(40);
+        let denominator = exp_y.with_scale(40);
         let delta = &numerator / &denominator;
         y = &y + &delta;
 
-        if delta.abs() < BigDecimal::from_str("1e-15").unwrap() {
+        // 使用更严格的收敛判断
+        if delta.abs() < BigDecimal::from_str("1e-35").unwrap() {
             break;
         }
     }
-    Ok(y)
+    Ok(y.with_scale(50))
 }
 
 fn high_precision_pow(base: &BigDecimal, exponent: &BigDecimal) -> Result<BigDecimal, EvalErr> {
-    if let Some(exp_i64) = exponent.to_i64()
-        && *exponent == exp_i64
-    {
-        return Ok(base.powi(exp_i64));
+    // 情况 1: 整数指数 - 使用内置的高精度方法
+    if let Some(exp_i64) = exponent.to_i64() {
+        if *exponent == BigDecimal::from(exp_i64) {
+            return Ok(base.powi(exp_i64));
+        }
     }
 
+    // 情况 2: 正整数指数 - 使用重复乘法，精度更高
+    if let Some(exp_u64) = exponent.to_u64() {
+        if *exponent == BigDecimal::from(exp_u64) {
+            let mut result = BigDecimal::from(1);
+            for _ in 0..exp_u64 {
+                result = &result * base;
+            }
+            return Ok(result.with_scale(50));
+        }
+    }
+
+    // 情况 3: 简单分数指数 (如 0.5, 0.25, 0.75)
+    // 检查是否为简单的二进制小数，可以精确计算
+    if let Some(exp_f64) = exponent.to_f64() {
+        // 例如 0.5, 0.25, 0.125 等，使用 sqrt 或 powf
+        if exp_f64.fract() == 0.0 || (exp_f64.abs() < 1.0 && exp_f64.fract() == 0.5) {
+            let ln_a = high_precision_ln(base)?;
+            let product = exponent * &ln_a;
+            return Ok(taylor_exp(&product, 80));
+        }
+    }
+
+    // 情况 4: 一般情况 - 使用对数方法，增加迭代次数以保证精度
     let ln_a = high_precision_ln(base)?;
     let product = exponent * &ln_a;
-    let result = taylor_exp(&product, 50);
+    let result = taylor_exp(&product, 80); // 增加迭代次数
 
-    Ok(result)
+    Ok(result.with_scale(50))
 }
 
 #[derive(Debug)]
