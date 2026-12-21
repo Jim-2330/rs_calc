@@ -64,14 +64,16 @@ fn high_precision_ln(x: &BigDecimal) -> Result<BigDecimal, EvalErr> {
 fn high_precision_pow(base: &BigDecimal, exponent: &BigDecimal) -> Result<BigDecimal, EvalErr> {
     // 情况 1: 整数指数 - 使用内置的高精度方法
     if let Some(exp_i64) = exponent.to_i64() {
-        if *exponent == BigDecimal::from(exp_i64) {
+        let exp_bd = BigDecimal::from(exp_i64);
+        if *exponent == exp_bd {
             return Ok(base.powi(exp_i64));
         }
     }
 
     // 情况 2: 正整数指数 - 使用重复乘法，精度更高
     if let Some(exp_u64) = exponent.to_u64() {
-        if *exponent == BigDecimal::from(exp_u64) {
+        let exp_bd = BigDecimal::from(exp_u64);
+        if *exponent == exp_bd {
             let mut result = BigDecimal::from(1);
             for _ in 0..exp_u64 {
                 result = &result * base;
